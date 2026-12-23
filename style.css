@@ -1,0 +1,24 @@
+:root { --bg:#fafaf7; --card:#fff; --ink:#1f2328; --mute:#6b7280; --line:#e5e7eb; --brand:#e23b2e; --ok:#17803d; --warn:#b45309; }
+@media (prefers-color-scheme: dark) { :root { --bg:#15171a; --card:#1e2125; --ink:#e8eaed; --mute:#9aa0a6; --line:#2e3238; --brand:#ff6a5c; --ok:#4ade80; --warn:#fbbf24; } }
+* { box-sizing: border-box; }
+body { margin:0; font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--ink); }
+header { display:flex; align-items:center; gap:12px; padding:14px 16px; border-bottom:1px solid var(--line); background:var(--card); }
+header h1 { margin:0; font-size:18px; } header h1 span { color:var(--brand); }
+header a { margin-left:auto; color:var(--mute); font-size:13px; }
+main { display:grid; gap:14px; padding:16px; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); max-width:1300px; margin:auto; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; }
+.card h2 { margin:0 0 10px; font-size:14px; text-transform:uppercase; letter-spacing:.05em; color:var(--mute); }
+button { font:inherit; padding:7px 12px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--ink); cursor:pointer; }
+button.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
+button:disabled { opacity:.5; cursor:not-allowed; }
+select, input { font:inherit; padding:7px 9px; border:1px solid var(--line); border-radius:7px; background:var(--card); color:var(--ink); width:100%; }
+.row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin:6px 0; }
+.mute { color:var(--mute); font-size:13px; }
+.pill { display:inline-block; padding:2px 9px; border-radius:99px; font-size:12px; font-weight:600; border:1px solid var(--line); }
+.pill.ACCEPTED,.pill.PICKED_UP { color:var(--warn); } .pill.DELIVERED { color:var(--ok); } .pill.CANCELLED { color:var(--brand); }
+.order { padding:8px; border:1px solid var(--line); border-radius:8px; margin:6px 0; cursor:pointer; }
+.order.sel { outline:2px solid var(--brand); }
+svg { width:100%; height:260px; background:var(--bg); border:1px solid var(--line); border-radius:8px; }
+.log { max-height:180px; overflow:auto; font:12px/1.5 ui-monospace,Menlo,monospace; color:var(--mute); }
+.chat { background:var(--bg); border:1px solid var(--line); border-radius:8px; padding:8px; margin:6px 0; white-space:pre-wrap; }
+.err { color:var(--brand); font-size:13px; }

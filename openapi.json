@@ -1,0 +1,1001 @@
+{
+ "openapi": "3.0.3",
+ "info": {
+  "title": "Tomato Delivery API",
+  "version": "1.0.0",
+  "description": "Orders, dispatch, rider location ingestion, live tracking (SSE), payment webhook and AI support. All errors use `{error:{code,message,details?,request_id}}`."
+ },
+ "components": {
+  "securitySchemes": {
+   "bearer": {
+    "type": "http",
+    "scheme": "bearer",
+    "bearerFormat": "JWT"
+   }
+  },
+  "schemas": {
+   "Error": {
+    "type": "object",
+    "properties": {
+     "error": {
+      "type": "object",
+      "properties": {
+       "code": {
+        "type": "string"
+       },
+       "message": {
+        "type": "string"
+       },
+       "details": {},
+       "request_id": {
+        "type": "string"
+       }
+      }
+     }
+    }
+   },
+   "Order": {
+    "type": "object",
+    "properties": {
+     "id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string",
+      "enum": [
+       "PLACED",
+       "ACCEPTED",
+       "READY",
+       "PICKED_UP",
+       "DELIVERED",
+       "CANCELLED"
+      ]
+     },
+     "total": {
+      "type": "number"
+     },
+     "payment_status": {
+      "type": "string",
+      "enum": [
+       "PENDING",
+       "PAID",
+       "REFUND_DUE"
+      ]
+     },
+     "rider_id": {
+      "type": "string",
+      "nullable": true
+     },
+     "rider_location": {
+      "type": "object",
+      "nullable": true,
+      "properties": {
+       "lat": {
+        "type": "number"
+       },
+       "lng": {
+        "type": "number"
+       },
+       "updated_at": {
+        "type": "string"
+       }
+      }
+     },
+     "eta_seconds": {
+      "type": "integer"
+     },
+     "eta_at": {
+      "type": "string",
+      "nullable": true
+     }
+    }
+   },
+   "TrackEvent": {
+    "type": "object",
+    "description": "Payload of each SSE `data:` line",
+    "properties": {
+     "type": {
+      "type": "string",
+      "enum": [
+       "snapshot",
+       "status",
+       "location",
+       "eta"
+      ]
+     },
+     "order_id": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "rider_id": {
+      "type": "string",
+      "nullable": true
+     },
+     "rider_location": {
+      "type": "object",
+      "nullable": true
+     },
+     "eta_seconds": {
+      "type": "integer"
+     },
+     "eta_at": {
+      "type": "string"
+     },
+     "ts": {
+      "type": "string"
+     }
+    }
+   }
+  }
+ },
+ "paths": {
+  "/api/auth/register": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Register customer / restaurant / rider",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "role",
+         "email",
+         "password",
+         "name"
+        ],
+        "properties": {
+         "role": {
+          "enum": [
+           "customer",
+           "restaurant",
+           "rider"
+          ]
+         },
+         "email": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string",
+          "minLength": 8
+         },
+         "name": {
+          "type": "string"
+         },
+         "lat": {
+          "type": "number"
+         },
+         "lng": {
+          "type": "number"
+         },
+         "capacity": {
+          "type": "integer",
+          "description": "riders only, default 2"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "{token,user}"
+     },
+     "400": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/auth/login": {
+   "post": {
+    "tags": [
+     "auth"
+    ],
+    "summary": "Login",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "email",
+         "password"
+        ],
+        "properties": {
+         "email": {
+          "type": "string"
+         },
+         "password": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{token,user}"
+     },
+     "401": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/orders": {
+   "post": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Place an order (customer). Idempotent via Idempotency-Key.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "Idempotency-Key",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "restaurant_id",
+         "items"
+        ],
+        "properties": {
+         "restaurant_id": {
+          "type": "string"
+         },
+         "items": {
+          "type": "array",
+          "items": {
+           "type": "object",
+           "properties": {
+            "name": {
+             "type": "string"
+            },
+            "price": {
+             "type": "number"
+            },
+            "quantity": {
+             "type": "integer"
+            }
+           }
+          }
+         },
+         "delivery": {
+          "type": "object",
+          "properties": {
+           "lat": {
+            "type": "number"
+           },
+           "lng": {
+            "type": "number"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "201": {
+      "description": "Created (replays return the original order with `Idempotent-Replayed: true`)",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Order"
+        }
+       }
+      }
+     },
+     "400": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "401": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Idempotency key reused with a different body"
+     },
+     "429": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/orders/{id}": {
+   "get": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Get order (owner, restaurant, assigned rider, admin)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "Order",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Order"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/orders/{id}/status": {
+   "post": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Transition order state",
+    "description": "PLACED→ACCEPTED→READY→PICKED_UP→DELIVERED; cancel allowed from PLACED/ACCEPTED (customer), PLACED/ACCEPTED/READY (restaurant), any non-final pre-pickup state (admin). ACCEPTED requires payment (402). Illegal moves → 409 ILLEGAL_TRANSITION. READY enqueues dispatch.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "status"
+        ],
+        "properties": {
+         "status": {
+          "type": "string"
+         },
+         "reason": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "Updated order"
+     },
+     "402": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "403": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/orders/{id}/timeline": {
+   "get": {
+    "tags": [
+     "orders"
+    ],
+    "summary": "Order event log",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "events"
+     }
+    }
+   }
+  },
+  "/api/orders/{id}/track": {
+   "get": {
+    "tags": [
+     "tracking"
+    ],
+    "summary": "Server-Sent Events stream for live tracking",
+    "description": "Auth via `Authorization: Bearer` or `?access_token=` (EventSource cannot set headers). Sends a `snapshot` immediately, then `status`, `location` (every rider ping) and `eta` events. Each SSE message is an unnamed `data:` line holding a TrackEvent JSON. Stream closes after DELIVERED/CANCELLED.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "access_token",
+      "in": "query",
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "text/event-stream",
+      "content": {
+       "text/event-stream": {
+        "schema": {
+         "$ref": "#/components/schemas/TrackEvent"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/riders/{id}": {
+   "get": {
+    "tags": [
+     "riders"
+    ],
+    "summary": "Rider state (self or admin)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "status, location, load"
+     }
+    }
+   }
+  },
+  "/api/riders/{id}/location": {
+   "post": {
+    "tags": [
+     "riders"
+    ],
+    "summary": "Location ping (every ~5s)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "lat",
+         "lng"
+        ],
+        "properties": {
+         "lat": {
+          "type": "number"
+         },
+         "lng": {
+          "type": "number"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "ok"
+     },
+     "400": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "429": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/riders/{id}/offers": {
+   "get": {
+    "tags": [
+     "dispatch"
+    ],
+    "summary": "Live offers for the rider",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{offers:[{offer_id,order_id,...}]}"
+     }
+    }
+   }
+  },
+  "/api/riders/{id}/offers/{offerId}/accept": {
+   "post": {
+    "tags": [
+     "dispatch"
+    ],
+    "summary": "Accept an offer",
+    "description": "Only within the 30s window. After it: 409 OFFER_EXPIRED and the order moves on. Idempotent for the same rider.",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offerId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "accepted"
+     },
+     "403": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "404": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "409": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/riders/{id}/offers/{offerId}/decline": {
+   "post": {
+    "tags": [
+     "dispatch"
+    ],
+    "summary": "Decline an offer (order is immediately re-offered)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "parameters": [
+     {
+      "name": "id",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "name": "offerId",
+      "in": "path",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "declined"
+     }
+    }
+   }
+  },
+  "/api/payments/webhook": {
+   "post": {
+    "tags": [
+     "payments"
+    ],
+    "summary": "Payment provider webhook",
+    "description": "Header `X-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, \"<t>.<raw body>\")>`. Forged/stale → 401. Duplicate event id → 200 with `duplicate:true` and no second effect.",
+    "parameters": [
+     {
+      "name": "X-Signature",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "id": {
+          "type": "string"
+         },
+         "type": {
+          "type": "string",
+          "example": "payment.succeeded"
+         },
+         "data": {
+          "type": "object",
+          "properties": {
+           "order_id": {
+            "type": "string"
+           },
+           "amount": {
+            "type": "number"
+           }
+          }
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "processed or duplicate"
+     },
+     "401": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     },
+     "422": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/api/support/ask": {
+   "post": {
+    "tags": [
+     "support"
+    ],
+    "summary": "AI support: \"where is my order?\", \"why is it late?\"",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "question"
+        ],
+        "properties": {
+         "question": {
+          "type": "string"
+         },
+         "order_id": {
+          "type": "string",
+          "description": "defaults to the customer's latest order"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{answer, intent, grounded, tool_calls[]}"
+     }
+    }
+   }
+  },
+  "/api/ops/delays": {
+   "get": {
+    "tags": [
+     "support"
+    ],
+    "summary": "Ops: in-flight orders classified by delay reason (admin)",
+    "security": [
+     {
+      "bearer": []
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "aggregate"
+     }
+    }
+   }
+  },
+  "/api/eval/actors": {
+   "post": {
+    "tags": [
+     "eval"
+    ],
+    "summary": "Test hook: create riders/restaurants/customers (only when ENABLE_EVAL=1)",
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "properties": {
+         "riders": {
+          "type": "integer"
+         },
+         "restaurants": {
+          "type": "integer"
+         },
+         "customers": {
+          "type": "integer"
+         },
+         "near": {
+          "type": "object",
+          "properties": {
+           "lat": {
+            "type": "number"
+           },
+           "lng": {
+            "type": "number"
+           }
+          }
+         },
+         "rider_capacity": {
+          "type": "integer"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{riders,restaurants,customers}"
+     },
+     "404": {
+      "description": "Error",
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Error"
+        }
+       }
+      }
+     }
+    }
+   }
+  },
+  "/healthz": {
+   "get": {
+    "tags": [
+     "ops"
+    ],
+    "summary": "Liveness",
+    "responses": {
+     "200": {
+      "description": "ok"
+     }
+    }
+   }
+  }
+ }
+}
