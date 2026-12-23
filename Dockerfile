@@ -1,7 +1,7 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /app
-COPY src ./src
-RUN mkdir out && javac -d out $(find src/main/java -name '*.java') && cp -r src/main/resources/* out/
+COPY . .
+RUN mkdir -p out/web && javac -d out *.java && cp openapi.json docs.html out/ && cp index.html app.js style.css out/web/
 
 FROM eclipse-temurin:21-jre
 WORKDIR /app
